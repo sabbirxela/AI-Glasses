@@ -1,29 +1,53 @@
-<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+name: Build debug APK
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
 
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.TTS_SERVICE" />
-        </intent>
-    </queries>
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
 
-    <application
-        android:allowBackup="false"
-        android:label="AI Glasses"
-        android:theme="@android:style/Theme.DeviceDefault.Light">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:screenOrientation="portrait"
-            android:configChanges="orientation|screenSize|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-    </application>
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
-</manifest>
+      # The GitHub runner already has the Android SDK. Accept the licenses so Gradle can
+      # download the SDK platform it needs.
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f | head -n 1)"; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      # No gradlew in the repo, so install the Gradle version this project uses.
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Build the debug APK
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+
+      # If the build fails, print just the important part of the error.
+      - name: Show the real error
+        if: failure()
+        run: |
+          echo "=========== REAL ERROR ==========="
+          grep -n -B2 -A20 "What went wrong" build.log || tail -n 60 build.log
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
